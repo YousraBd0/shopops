@@ -1,0 +1,52 @@
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    timeout(time: 40, unit: 'MINUTES')
+  }
+
+  parameters {
+    choice(name: 'SERVICE', choices: ['catalog', 'ui', 'cart', 'orders', 'checkout'], description: 'Microservice a construire')
+    booleanParam(name: 'FAIL_ON_CRITICAL', defaultValue: false, description: 'Echouer si Trivy trouve une faille CRITICAL')
+  }
+
+  environment {
+    AWS_REGION = 'us-east-1'
+    IMAGE_TAG  = "${env.BUILD_NUMBER}"
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+        sh 'git log -1 --oneline'
+      }
+    }
+
+    stage('Build image') {
+      steps {
+        sh 'docker build -t retail-${SERVICE}:${IMAGE_TAG} src/${SERVICE}'
+      }
+    }
+
+    stage('Scan Trivy') {
+      steps {
+        sh 'trivy image --severity HIGH,CRITICAL --exit-code 0 --no-progress retail-${SERVICE}:${IMAGE_TAG}'
+        script {
+          if (params.FAIL_ON_CRITICAL) {
+            sh 'trivy image --severity CRITICAL --exit-code 1 --no-progress retail-${SERVICE}:${IMAGE_TAG}'
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      sh 'docker rmi retail-${SERVICE}:${IMAGE_TAG} || true'
+      sh 'docker image prune -f || true'
+    }
+  }
+}
