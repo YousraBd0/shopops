@@ -7,19 +7,27 @@ pipeline {
     timeout(time: 40, unit: 'MINUTES')
   }
 
+  // Pour le webhook GitHub (jour 6), decommenter apres avoir cree le webhook :
+  // triggers { githubPush() }
+
   parameters {
     choice(name: 'SERVICE', choices: ['catalog', 'ui', 'cart', 'orders', 'checkout'], description: 'Microservice a construire')
     booleanParam(name: 'FAIL_ON_CRITICAL', defaultValue: false, description: 'Echouer si Trivy trouve une faille CRITICAL')
+    booleanParam(name: 'PUSH_TO_ECR', defaultValue: true, description: 'Pousser l image dans ECR')
+    booleanParam(name: 'DEPLOY_TO_EKS', defaultValue: false, description: 'Deployer sur EKS (laisser decoche tant que l acces Jenkins -> EKS n est pas corrige)')
   }
 
   environment {
     AWS_REGION      = 'us-east-1'
+    CLUSTER_NAME    = 'eks-shopops'
+    NAMESPACE       = 'retail'
     IMAGE_TAG       = "${env.BUILD_NUMBER}"
     TMPDIR          = '/var/lib/jenkins/tmp'
     TRIVY_CACHE_DIR = '/var/lib/jenkins/trivy-cache'
   }
 
   stages {
+
     stage('Checkout') {
       steps {
         checkout scm
@@ -35,19 +43,91 @@ pipeline {
 
     stage('Scan Trivy') {
       steps {
+        // Rapport lisible dans les logs
         sh 'trivy image --severity HIGH,CRITICAL --exit-code 0 --no-progress retail-${SERVICE}:${IMAGE_TAG}'
+        // Rapport JSON archive (preuve pour la soutenance)
+        sh 'trivy image --severity HIGH,CRITICAL --exit-code 0 --no-progress --format json --output trivy-${SERVICE}-${IMAGE_TAG}.json retail-${SERVICE}:${IMAGE_TAG}'
         script {
           if (params.FAIL_ON_CRITICAL) {
             sh 'trivy image --severity CRITICAL --exit-code 1 --no-progress retail-${SERVICE}:${IMAGE_TAG}'
           }
         }
       }
+      post {
+        always {
+          archiveArtifacts artifacts: 'trivy-*.json', allowEmptyArchive: true
+        }
+      }
+    }
+
+    stage('Push ECR') {
+      when { expression { params.PUSH_TO_ECR } }
+      steps {
+        script {
+          env.ACCOUNT_ID   = sh(returnStdout: true, script: 'aws sts get-caller-identity --query Account --output text').trim()
+          env.ECR_REGISTRY = "${env.ACCOUNT_ID}.dkr.ecr.${env.AWS_REGION}.amazonaws.com"
+          env.ECR_IMAGE    = "${env.ECR_REGISTRY}/retail-${params.SERVICE}"
+        }
+        sh '''
+          aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${ECR_REGISTRY}
+          docker tag retail-${SERVICE}:${IMAGE_TAG} ${ECR_IMAGE}:${IMAGE_TAG}
+          docker tag retail-${SERVICE}:${IMAGE_TAG} ${ECR_IMAGE}:latest
+          docker push ${ECR_IMAGE}:${IMAGE_TAG}
+          docker push ${ECR_IMAGE}:latest
+        '''
+      }
+    }
+
+    stage('Deploy EKS') {
+      when {
+        allOf {
+          expression { params.DEPLOY_TO_EKS }
+          expression { params.PUSH_TO_ECR }
+        }
+      }
+      steps {
+        script {
+          // Le chart nomme le service "cart" : deployment et conteneur "carts"
+          env.K8S_NAME = (params.SERVICE == 'cart') ? 'carts' : params.SERVICE
+        }
+        sh 'aws eks update-kubeconfig --name ${CLUSTER_NAME} --region ${AWS_REGION}'
+        sh 'kubectl -n ${NAMESPACE} set image deployment/${K8S_NAME} ${K8S_NAME}=${ECR_IMAGE}:${IMAGE_TAG}'
+        script {
+          try {
+            sh 'kubectl -n ${NAMESPACE} rollout status deployment/${K8S_NAME} --timeout=300s'
+          } catch (err) {
+            // Rollback automatique si le nouveau Pod ne demarre pas
+            sh 'kubectl -n ${NAMESPACE} rollout undo deployment/${K8S_NAME}'
+            error("Rollout echoue, rollback effectue : ${err}")
+          }
+        }
+      }
+    }
+
+    stage('Verification') {
+      when {
+        allOf {
+          expression { params.DEPLOY_TO_EKS }
+          expression { params.PUSH_TO_ECR }
+        }
+      }
+      steps {
+        sh 'kubectl -n ${NAMESPACE} get deployment ${K8S_NAME} -o wide'
+        sh 'kubectl -n ${NAMESPACE} get pods'
+      }
     }
   }
 
   post {
+    success {
+      echo "Pipeline OK : ${params.SERVICE}:${env.IMAGE_TAG}"
+    }
+    failure {
+      echo "Pipeline en echec : voir les logs de l etape en rouge"
+    }
     always {
       sh 'docker rmi retail-${SERVICE}:${IMAGE_TAG} || true'
+      sh 'docker rmi ${ECR_IMAGE}:${IMAGE_TAG} ${ECR_IMAGE}:latest || true'
       sh 'docker image prune -f || true'
     }
   }
