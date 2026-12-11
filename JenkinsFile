@@ -13,8 +13,10 @@ pipeline {
   }
 
   environment {
-    AWS_REGION = 'us-east-1'
-    IMAGE_TAG  = "${env.BUILD_NUMBER}"
+    AWS_REGION      = 'us-east-1'
+    IMAGE_TAG       = "${env.BUILD_NUMBER}"
+    TMPDIR          = '/var/lib/jenkins/tmp'
+    TRIVY_CACHE_DIR = '/var/lib/jenkins/trivy-cache'
   }
 
   stages {
