@@ -1,0 +1,21 @@
+# Autoscaling du frontend "ui" : entre 2 et 5 Pods, cible 50 % du CPU demande (128m)
+# Necessite metrics-server (voir DEMO.md, etape 9)
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: ui
+  namespace: retail
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: ui
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50

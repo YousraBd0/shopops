@@ -1,0 +1,40 @@
+# Surcharge du chart src/app/chart : mode "hybride economique" du sujet
+
+cart:
+  app:
+    persistence:
+      provider: dynamodb          # le panier utilise DynamoDB
+      dynamodb:
+        tableName: shopops-carts  # table creee par Terraform
+        createTable: false        # ne pas la recreer
+  dynamodb:
+    create: false                 # pas de DynamoDB local : on utilise la vraie table AWS
+
+catalog:
+  app:
+    persistence:
+      provider: mysql
+  mysql:
+    create: true                  # MySQL dans un Pod
+
+orders:
+  app:
+    persistence:
+      provider: postgres
+    messaging:
+      provider: rabbitmq
+  postgresql:
+    create: true                  # PostgreSQL dans un Pod
+  rabbitmq:
+    create: true                  # file de messages dans un Pod
+
+checkout:
+  app:
+    persistence:
+      provider: redis
+  redis:
+    create: true                  # Redis dans un Pod
+
+ui:
+  service:
+    type: LoadBalancer            # adresse publique de la boutique

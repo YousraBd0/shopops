@@ -8,7 +8,7 @@ pipeline {
   }
 
   // Pour le webhook GitHub (jour 6), decommenter apres avoir cree le webhook :
-  // triggers { githubPush() }
+  triggers { githubPush() }
 
   parameters {
     choice(name: 'SERVICE', choices: ['catalog', 'ui', 'cart', 'orders', 'checkout'], description: 'Microservice a construire')

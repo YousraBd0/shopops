@@ -1,0 +1,55 @@
+# Reglages kube-prometheus-stack (version legere pour 2-3 noeuds t3.medium)
+
+alertmanager:
+  enabled: false              # les alertes passent par CloudWatch + SNS (jour 8)
+
+# Ces composants ne sont pas accessibles sur EKS (plan de controle gere par AWS)
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    retention: 3d
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        memory: 800Mi
+    # Prometheus surveille aussi les ServiceMonitors hors du chart
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi
+
+grafana:
+  service:
+    type: ClusterIP           # acces par port-forward (voir commandes) : rien d'expose sur Internet
+  persistence:
+    enabled: true
+    storageClassName: gp3
+    size: 2Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  # Le mot de passe admin est passe avec --set a l'installation (jamais dans Git)
+
+prometheus-node-exporter:
+  resources:
+    limits:
+      memory: 64Mi
